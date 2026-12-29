@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>MOJO 69 · Replay</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main id="deck" hidden>
+      <header>
+        <div>
+          <div class="kicker">UH-60M &nbsp; / &nbsp; MOJO 69 &nbsp; / &nbsp; 10 MAR 2015</div>
+          <h1 data-i="title"></h1>
+        </div>
+        <div class="actions">
+          <label for="language" class="sr">Language / Idioma</label>
+          <select id="language">
+            <option value="es">Español</option>
+            <option value="en">English</option>
+          </select>
+          <button id="export" data-i="export"></button>
+        </div>
+      </header>
+      <div class="columns">
+        <section class="panel flight">
+          <div class="playback">
+            <button id="play" class="primary"></button><button id="prev" aria-label="−10 s">−10 s</button>
+            <button id="next" aria-label="+10 s">+10 s</button>
+            <select id="speed" aria-label="Speed / Velocidad">
+              <option value=".5">0.5×</option>
+              <option selected value="1">1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+            <time id="time"></time>
+          </div>
+          <input id="scrub" type="range" step="1" aria-label="Replay time / Hora de reproducción" />
+          <div class="ends"><span id="start"></span><span id="sample"></span><span id="end"></span></div>
+          <div id="metrics"></div>
+          <div class="sectionTitle">
+            <p class="muted" data-i="axis"></p>
+            <select id="zoom" aria-label="Chart window / Intervalo">
+              <option value="0" data-i="all"></option>
+              <option value="120">120 s</option>
+              <option value="30">30 s</option>
+            </select>
+          </div>
+          <canvas id="trend" aria-label="Recorded observations / Datos registrados"></canvas>
+          <div class="loop">
+            <button id="pointA"></button><button id="pointB"></button>
+            <button id="repeat" data-i="repeat"></button>
+            <button id="clear" data-i="clear"></button>
+          </div>
+          <div class="captions">
+            <div class="sectionTitle">
+              <h2 data-i="transcript"></h2>
+              <input type="search" id="search" data-p="search" aria-label="Transcript search / Buscar" />
+            </div>
+            <div id="transcript"></div>
+          </div>
+        </section>
+        <aside class="panel training">
+          <div class="sectionTitle">
+            <h2 data-i="coach"></h2>
+            <span id="connection"></span>
+          </div>
+          <p data-i="scope" class="muted"></p>
+          <div class="actions">
+            <button id="voice" class="primary" data-i="voice"></button>
+            <button id="typed" data-i="typed"></button>
+            <button id="interrupt" data-i="interrupt" hidden></button>
+            <button id="leave" data-i="leave" hidden></button>
+          </div>
+          <audio id="sound" autoplay></audio>
+          <p class="muted" id="consent"></p>
+          <div id="dialog" aria-live="polite" role="log"></div>
+          <form id="ask">
+            <input id="query" data-p="ask" aria-label="Question / Pregunta" maxlength="700" required />
+            <button data-i="send"></button>
+          </form>
+          <section class="practice">
+            <div class="sectionTitle">
+              <h2 data-i="check"></h2>
+              <span id="score"></span>
+            </div>
+            <p id="question"></p>
+            <div id="choices" class="actions"></div>
+            <button id="quiz" data-i="quiz"></button> <button id="debrief" data-i="debrief"></button>
+            <div id="summary" hidden></div>
+          </section>
+          <section class="notes">
+            <h2 data-i="notes"></h2>
+            <form id="note">
+              <input id="noteText" maxlength="160" data-p="note" aria-label="Note / Nota" />
+              <button data-i="mark"></button>
+            </form>
+            <div id="saved"></div>
+          </section>
+        </aside>
+      </div>
+      <div id="notice" role="status"></div>
+      <footer data-i="foot"></footer>
+    </main>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
