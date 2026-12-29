@@ -46,7 +46,10 @@
               <option value="30">30 s</option>
             </select>
           </div>
-          <canvas id="trend" aria-label="Recorded observations / Datos registrados"></canvas>
+          <div class="chart">
+            <canvas id="trend" role="slider" tabindex="0"></canvas>
+            <span id="cursor" aria-hidden="true"></span>
+          </div>
           <div class="loop">
             <button id="pointA"></button><button id="pointB"></button>
             <button id="repeat" data-i="repeat"></button>

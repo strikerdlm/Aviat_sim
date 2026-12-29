@@ -103,7 +103,8 @@ button:enabled:hover {
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+#trend:focus-visible {
   outline: 3px solid #ffc573;
   outline-offset: 2px;
 }
@@ -135,6 +136,10 @@ input {
 form input {
   flex: 1;
 }
+#search {
+  flex: 1 1 11rem;
+  max-width: 21rem;
+}
 time,
 .ends,
 #score,
@@ -150,7 +155,8 @@ time {
 #scrub {
   width: 100%;
   padding: 0;
-  margin: 16px 0 0;
+  margin: 8px 0 0;
+  min-height: 40px;
   accent-color: var(--mint);
   cursor: pointer;
 }
@@ -203,7 +209,17 @@ footer {
   height: 155px;
   display: block;
   cursor: crosshair;
+}
+.chart {
   margin: 8px 0;
+  position: relative;
+}
+#cursor {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: #edf6ff;
+  pointer-events: none;
 }
 .loop {
   margin: 12px 0;
@@ -250,9 +266,11 @@ footer {
   font-weight: 400;
   text-align: left;
   width: 100%;
-  padding: 7px 4px;
+  padding: 8px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
 }
-.transcript.here {
+.transcript[aria-current="time"] {
   background: #153634;
   color: var(--mint);
 }
@@ -290,6 +308,25 @@ footer {
   }
 }
 @media (max-width: 520px) {
+  button, select, input {
+    min-height: 44px;
+  }
+  input, select {
+    font-size: 16px;
+  }
+  #search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .loop {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ends #sample {
+    order: 1;
+    text-align: center;
+    width: 100%;
+  }
   .panel {
     padding: 11px;
   }
