@@ -48,6 +48,7 @@ Streamlit sends the SDP handshake to [OpenAI Realtime](https://developers.openai
 
 - `python -m pytest -q tests/test_instructor.py` covers sample parsing and mocked SDP relay behavior.
 - `node tests/replay.test.mjs` (Node 22+) covers playback, scoring, tool dispatch and media cleanup.
+- `python tests/browser_playback.py` uses Playwright Chromium, a controlled clock and generated samples to test both interfaces offline. Set `CHROMIUM` to use a system browser.
 - For the optional Chromium smoke test, run the app on localhost port 8821 with AI disabled. Install Playwright with Chromium, then run `python tests/browser_replay.py`. Set `CHROMIUM` for a system browser.
 
 ---
@@ -95,7 +96,8 @@ This project replays a UH-60M flight with synchronized instruments, charts, a ti
 
 ### Usage
 - Press Play (▶) to start/stop playback; Spacebar toggles play/pause.
-- Drag the time slider or click the chart area to seek.
+- Drag the time slider or click the chart area to seek. In the bilingual instructor, focus the chart and use the arrow keys for one second, Shift and an arrow for ten seconds, or Home and End for the recording limits.
+- When optional chart, map or instrument assets are unavailable, the playback controls, recorded values and transcript still work.
 - Use Left/Right arrows to step 1s; hold Shift for 10s.
 - Change playback speed with the Speed selector.
 - Choose chart left/right metrics and adjust smoothing as desired.

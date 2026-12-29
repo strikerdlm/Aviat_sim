@@ -18,7 +18,11 @@ let replay,
   connection = "offline";
 let a,
   b,
-  lastTime = 0;
+  lastTime = 0,
+  frameId = null,
+  cursorX;
+let activeLine;
+const transcriptLines = new Map();
 const fmt = (n) => (Number.isFinite(n) ? String(+n.toFixed(2)) : "—");
 function notify(code) {
   $("notice").textContent = text[code] || "";
@@ -46,22 +50,43 @@ function jumpButton(t, label) {
   button.onclick = () => seek(t);
   return button;
 }
+function markCurrentLine() {
+  const line = transcriptLines.get(replay.current);
+  if (activeLine === line) return;
+  activeLine?.removeAttribute("aria-current");
+  line?.setAttribute("aria-current", "time");
+  activeLine = line;
+}
+
 function transcript() {
   const list = $("transcript"),
     query = $("search").value.trim().toLowerCase();
-  const filter = (r) =>
+  const rows = replay.rows.filter((row) =>
     query
-      ? (r.crew + " " + r.words + " " + clock(r.t)).toLowerCase().includes(query)
-      : r.t <= replay.second && r.t > replay.second - 20;
-  const rows = replay.rows.filter(filter);
-  list.replaceChildren();
-  for (const row of rows) {
-    const button = jumpButton(row.t, (row.crew || "—") + " · " + row.words);
-    button.className = "transcript" + (row.t === replay.current.t ? " here" : "");
-    list.append(button);
+      ? (row.crew + " " + row.words + " " + clock(row.t)).toLowerCase().includes(query)
+      : row.t <= replay.second && row.t > replay.second - 20,
+  );
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const visible = new Set(rows);
+  for (const [row, button] of transcriptLines) {
+    if (!visible.has(row)) {
+      button.remove();
+      transcriptLines.delete(row);
+    }
   }
   if (!rows.length) list.textContent = text.noMatch;
-  if (!query) list.scrollTop = list.scrollHeight;
+  else if (!transcriptLines.size) list.replaceChildren();
+  for (const [index, row] of rows.entries()) {
+    let button = transcriptLines.get(row);
+    if (!button) {
+      button = jumpButton(row.t, (row.crew || "—") + " · " + row.words);
+      button.className = "transcript";
+      transcriptLines.set(row, button);
+    }
+    if (list.children[index] !== button) list.insertBefore(button, list.children[index] || null);
+  }
+  markCurrentLine();
+  if (!query && !focused) list.scrollTop = list.scrollHeight;
 }
 function limits() {
   const duration = +$("zoom").value;
@@ -80,9 +105,11 @@ function chart() {
     canvas.height = Math.round(h * ratio);
   }
   const ctx = canvas.getContext("2d");
+  if (!ctx) return;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const [start, end] = limits();
+  const current = replay.current;
   const x = (time) => 4 + ((w - 8) * (time - start)) / Math.max(1, end - start);
   if (replay.loop) {
     ctx.fillStyle = "#31527955";
@@ -108,21 +135,28 @@ function chart() {
     ctx.lineWidth = 1.5;
     ctx.stroke();
     for (const row of rows) ctx.fillRect(x(row.t) - 1, y(row[key]) - 1, 2, 2);
-    if (Number.isFinite(replay.current[key])) {
+    if (current.t >= start && Number.isFinite(current[key])) {
       ctx.beginPath();
-      ctx.arc(x(replay.current.t), y(replay.current[key]), 3.6, 0, 2 * Math.PI);
+      ctx.arc(x(current.t), y(current[key]), 3.6, 0, 2 * Math.PI);
       ctx.fill();
     }
   });
-  ctx.fillStyle = "#edf6ff";
-  ctx.fillRect(x(replay.t), 0, 1.5, h);
+  // The sampled curves only change at whole seconds or on user input.
+  // Keep the moving cursor separate from the canvas raster.
+  cursorX = x;
+  moveCursor();
+}
+function moveCursor() {
+  if (cursorX) $("cursor").style.transform = "translateX(" + cursorX(replay.t) + "px)";
 }
 function metrics() {
   $("metrics").replaceChildren();
   for (const key of Object.keys(units)) {
     const cell = element("button", text[key], "metric");
     cell.id = "metric-" + key;
-    cell.append(element("b", ""));
+    const value = element("b", "");
+    value.append(element("span", ""), element("small", " " + units[key]));
+    cell.append(value);
     cell.onclick = () => {
       replay.active = [key, replay.active.find((k) => k !== key)];
       update();
@@ -132,22 +166,27 @@ function metrics() {
 }
 function update() {
   $("play").textContent = text[replay.playing ? "pause" : "play"];
-  $("time").textContent = clock(replay.t);
+  const time = clock(replay.t);
+  const current = replay.current;
+  $("time").textContent = time;
+  $("scrub").setAttribute("aria-valuetext", time);
+  $("trend").setAttribute("aria-valuetext", time);
+  $("trend").setAttribute("aria-valuenow", String(replay.second));
   $("scrub").value = replay.second;
-  $("sample").textContent = text.sample + " · " + clock(replay.current.t) + " · #" + replay.current.row;
+  $("sample").textContent = text.sample + " · " + clock(current.t) + " · #" + current.row;
   for (const key of Object.keys(units)) {
     const cell = $("metric-" + key);
     cell.dataset.axis = replay.active.indexOf(key);
     cell.setAttribute("aria-pressed", String(replay.active.includes(key)));
-    const value = cell.querySelector("b");
-    value.textContent = fmt(replay.current[key]) + " ";
-    value.append(element("small", units[key]));
+    cell.querySelector("span").textContent = fmt(current[key]);
   }
   $("pointA").textContent = "A · " + (a == null ? "—" : clock(a));
   $("pointB").textContent = "B · " + (b == null ? "—" : clock(b));
   $("repeat").setAttribute("aria-pressed", String(Boolean(replay.loop)));
-  if (!$("search").value.trim()) transcript();
+  if ($("search").value.trim()) markCurrentLine();
+  else transcript();
   chart();
+  syncPlayback();
 }
 function seek(t) {
   replay.seek(Math.max(replay.min, Math.min(t, replay.max)));
@@ -274,23 +313,49 @@ function translate() {
   });
   if (!$("dialog").children.length) $("dialog").textContent = enabled ? text.local : text.active;
   change(connection);
+  $("trend").setAttribute("aria-label", text.trend);
   metrics();
   update();
-  transcript();
+  if ($("search").value.trim()) transcript();
   check();
   notes();
   notify();
   if (!$("summary").hidden) summary();
 }
-function frame(now) {
-  if (replay.playing) {
-    const second = replay.second;
-    replay.advance((now - lastTime) / 1000);
-    if (second !== replay.second || !replay.playing) update();
-    else if (now - lastTime > 0) chart();
+function syncPlayback() {
+  if (!replay.playing) {
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = null;
+  } else if (frameId === null) {
+    lastTime = performance.now();
+    frameId = requestAnimationFrame(frame);
   }
+}
+function frame(now) {
+  const second = replay.second;
+  replay.advance((now - lastTime) / 1000);
   lastTime = now;
-  requestAnimationFrame(frame);
+  if (second !== replay.second || !replay.playing) update();
+  else moveCursor();
+  if (replay.playing) frameId = requestAnimationFrame(frame);
+}
+
+function seekWithKeyboard(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const step = event.shiftKey ? 10 : 1;
+  const targets = {
+    ArrowLeft: replay.second - step,
+    ArrowDown: replay.second - step,
+    ArrowRight: replay.second + step,
+    ArrowUp: replay.second + step,
+    PageUp: replay.second + 10,
+    PageDown: replay.second - 10,
+    Home: replay.min,
+    End: replay.max,
+  };
+  if (!Object.hasOwn(targets, event.key)) return;
+  event.preventDefault();
+  seek(targets[event.key]);
 }
 function mount(rows) {
   replay = new Replay(rows);
@@ -298,6 +363,9 @@ function mount(rows) {
   $("deck").hidden = false;
   $("scrub").min = replay.min;
   $("scrub").max = replay.max;
+  $("trend").setAttribute("aria-valuemin", String(replay.min));
+  $("trend").setAttribute("aria-valuemax", String(replay.max));
+  $("trend").onkeydown = seekWithKeyboard;
   $("start").textContent = clock(replay.min);
   $("end").textContent = clock(replay.max);
   $("scrub").oninput = (e) => seek(+e.target.value);
@@ -404,7 +472,6 @@ function mount(rows) {
     chart();
     host("setFrameHeight", { height: Math.ceil($("deck").getBoundingClientRect().height) + 2 });
   }).observe($("deck"));
-  requestAnimationFrame(frame);
 }
 window.addEventListener("message", (event) => {
   if (

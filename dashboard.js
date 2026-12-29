@@ -69,13 +69,11 @@
   let timeline = [];
   let highlights = [];
   let tMin = 0, tMax = 0;
-  let tMoveStart = 0, tMoveEnd = 0; // map movement window (takeoff -> impact/end)
   let playing = false;
   let hasStarted = false;
   let rafId = null;
   let lastTs = 0;
-  let lastSliderSecProcessed = NaN;
-  let lastMetricsSecPushed = NaN;
+  let playhead = 0;
 
   // d3 is provided via script tag
 
@@ -223,11 +221,15 @@
     return `${pad(h)}:${pad(m)}:${pad(s)}`;
   }
 
-  function setClock(sec) { clock.textContent = timeToLabel(sec); }
+  function setClock(sec) {
+    clock.textContent = timeToLabel(sec);
+    slider.setAttribute('aria-valuetext', clock.textContent);
+  }
 
   function renderMarkers() {
     markers.innerHTML = '';
     timeline.forEach(ev => {
+      if (tMax === tMin || ev.t < tMin || ev.t > tMax) return;
       const x = ((ev.t - tMin) / (tMax - tMin)) * 100;
       const d = document.createElement('div');
       d.className = 'mark';
@@ -239,7 +241,7 @@
 
   function renderTranscript(nowSec) {
     // Show transcript lines within +- 15s window, highlight current second matches
-    const near = records.filter(r => Math.abs(r._t - nowSec) <= 15 && r.Transcripts && r.Transcripts.trim());
+    const near = records.filter(r => Math.abs(r._t - nowSec) <= 15 && String(r.Transcripts ?? '').trim());
     transcriptEl.innerHTML = '';
     let latestSaid = null;
     
@@ -249,10 +251,10 @@
       const time = `${(r.Local_Hour||0).toString().padStart(2,'0')}:${(r.Local_Minute||0).toString().padStart(2,'0')}:${(r.Local_Second||0).toString().padStart(2,'0')}`;
       
       // Clean up transcript text - remove quotes and extra whitespace
-      let transcript = (r.Transcripts || '').replace(/^["'"]+|["'"]+$/g, '').trim();
-      let crew = (r.Crew || '').trim() || 'Unknown';
+      const transcript = String(r.Transcripts).replace(/^["'"]+|["'"]+$/g, '').trim();
+      const crew = String(r.Crew ?? '').trim() || 'Unknown';
       
-      div.innerHTML = `<div class="t">${time}</div><div class="crew">${crew}</div><div class="say">${transcript}</div>`;
+      div.append(textCell('t', time), textCell('crew', crew), textCell('say', transcript));
       transcriptEl.appendChild(div);
       
       if (Math.abs((r._t||0) - nowSec) <= 2) latestSaid = r;
@@ -266,7 +268,7 @@
     if (!row || !row.Transcripts) { commsBubble.classList.remove('show'); return; }
     const crew = (row.Crew||'').toString().trim();
     const said = (row.Transcripts||'').toString().replace(/^"+|"+$/g,'');
-    commsBubble.innerHTML = `<div class="crew">${crew}</div><div class="text">${said}</div>`;
+    commsBubble.replaceChildren(textCell('crew', crew), textCell('text', said));
     commsBubble.classList.add('show');
   }
 
@@ -279,11 +281,6 @@
     let best = null;
     for (const ev of timeline) if (ev.t <= nowSec) best = ev; else break;
     if (eventBody) eventBody.textContent = best ? best.text : '—';
-    // also pulse comms bubble subtly when new event
-    if (best && commsBubble) {
-      commsBubble.classList.remove('show');
-      setTimeout(()=>{ commsBubble.classList.add('show'); }, 50);
-    }
   }
 
   function sendMetrics(row) {
@@ -332,10 +329,10 @@
       if (started == null && lastAlt <= ALT_THRESH && alt > ALT_THRESH) { started = r._t; }
       lastAlt = alt;
     }
-    tMoveStart = started ?? tMin;
+    _map.start = started ?? tMin;
     // impact/end: try to find explicit IMPACT in timeline; else last time where path exists
     const impact = timeline.find(ev => /IMPACT/i.test(ev.text));
-    tMoveEnd = impact ? impact.t : tMax;
+    _map.end = impact ? impact.t : tMax;
   }
 
   function fmt(num, digits = 0) {
@@ -388,51 +385,53 @@
     }
   }
 
-  function tickPlay() {
-    if (!playing) return;
-    const now = performance.now();
-    let dt = (now - lastTs)/1000 * parseFloat(speedSel.value);
-    if (!Number.isFinite(dt) || dt <= 0) dt = 0.016; // guarantee progress ~60fps
-    lastTs = now;
-    const current = clamp((+slider.value || tMin), tMin, tMax);
-    let t = current + dt;
-    if (t >= tMax) { t = tMax; playing = false; playBtn.textContent = '▶'; }
-    slider.value = Math.round(t);
-    // Push metrics directly as an extra safety in case input event is throttled
-    const secNow = +slider.value;
-    if (hasStarted && secNow !== lastMetricsSecPushed) {
-      lastMetricsSecPushed = secNow;
-      const row = recordsBySecond.get(secNow) || nearestRow(secNow);
-      if (row) { sendMetrics(row); updateStats(row, secNow); }
+  function setPlaying(active) {
+    playing = active;
+    playBtn.dataset.playing = String(playing);
+    playBtn.title = playing ? 'Pause' : 'Play';
+    playBtn.setAttribute('aria-label', playBtn.title);
+    setPausedCss(!playing);
+    if (playing) {
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(tickPlay);
+    } else {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+      cancelGaugeTransitions();
     }
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
-    rafId = requestAnimationFrame(tickPlay);
   }
 
-  function onSlider() {
-    const sec = +slider.value;
-    
-    // Always update non-gauge UI elements
+  function tickPlay(now) {
+    if (!playing) return;
+    // The range input rounds to whole seconds. Keep fractional progress
+    // separately, and only rebuild the transcript on a new displayed second.
+    const elapsed = Math.max(0, now - lastTs) / 1000;
+    lastTs = now;
+    playhead = Math.min(tMax, playhead + elapsed * Number(speedSel.value));
+    const second = Math.floor(playhead);
+    if (second !== slider.valueAsNumber) {
+      slider.value = second;
+      renderSecond(second);
+    }
+    if (playhead >= tMax) setPlaying(false);
+    else rafId = requestAnimationFrame(tickPlay);
+  }
+
+  function renderSecond(sec) {
     setClock(sec);
     renderTranscript(sec);
     updateEvent(sec);
     updateCursor(sec);
-    
-    // Only update gauges if playback has started
-    if (!hasStarted) {
-      updateStats(null, sec);
-      return;
-    }
-    if (sec === lastSliderSecProcessed) return; // debounce identical events
-    lastSliderSecProcessed = sec;
-    if (DEBUG) console.log(`Slider moved to: ${sec} (${timeToLabel(sec)})`);
-    
-    const row = recordsBySecond.get(sec) || nearestRow(sec);
-    if (DEBUG) console.log('Found row:', row ? `${row.TAS || 0} kt, ${row['Altitude Radar'] || 0} ft` : 'none');
-    
-    // Send metrics to gauges
+    const row = hasStarted ? recordsBySecond.get(sec) || nearestRow(sec) : null;
     if (row) sendMetrics(row);
     updateStats(row, sec);
+  }
+
+  function onSlider() {
+    playhead = slider.valueAsNumber;
+    lastTs = performance.now();
+    renderSecond(playhead);
+    if (playing && playhead >= tMax) setPlaying(false);
   }
 
   function nearestRow(sec) {
@@ -463,6 +462,10 @@
       return rr;
     }).sort((a,b)=>a._t-b._t);
 
+    if (!records.length || !records.every(r => Number.isFinite(r._t) && r.Local_Hour != null
+      && r.Local_Minute != null && r.Local_Second != null)) {
+      throw new Error('Missing replay timestamps');
+    }
     records.forEach(r => { recordsBySecond.set(r._t, r); });
 
     tMin = records[0]?._t || 0;
@@ -488,92 +491,49 @@
     window.__nearestRow = nearestRow;
     window.__computeAltitude = computeAltitude;
 
-    // Map init
-    setupMap();
-    
-    // Build heading lookup after map coordinates are loaded
-    setTimeout(() => {
-      if (_map.coords && _map.coords.length > 0) {
-        buildHeadingLookup();
+    if (typeof L === 'undefined') document.querySelector('.map').hidden = true;
+    else setupMap();
+    if (!window.d3) document.querySelector('.charts').hidden = true;
+
+    slider.addEventListener('input', onSlider);
+    playBtn.addEventListener('click', () => {
+      if (playing) {
+        setPlaying(false);
+        return;
       }
-    }, 1000);
-
-    // bind controls with multiple event types for browser compatibility
-    if (slider) {
-      slider.oninput = onSlider;
-      slider.onchange = onSlider;
-      console.log('Slider events bound, range:', slider.min, 'to', slider.max);
-    } else {
-      console.error('Slider element not found!');
-    }
-    
-    if (playBtn) {
-      playBtn.addEventListener('click', () => {
-        // If this is the first time playing, activate gauges
-        if (!hasStarted) {
-          hasStarted = true;
-          // Force immediate gauge update with current position
-          const currentSec = +slider.value || tMin;
-          const currentRow = recordsBySecond.get(currentSec) || nearestRow(currentSec);
-          if (currentRow) {
-            sendMetrics(currentRow);
-            updateStats(currentRow, currentSec);
-          }
-        }
-        
-        let v = +slider.value;
-        if (!Number.isFinite(v) || v < tMin || v >= tMax) slider.value = Math.round(tMin);
-        onSlider();
-        playing = !playing;
-        playBtn.textContent = playing ? '❚❚' : '▶';
-        if (!playing) {
-          cancelAnimationFrame(rafId);
-          cancelGaugeTransitions();
-          setPausedCss(true);
-          lastTs = performance.now();
-          return;
-        }
-        setPausedCss(false);
-        lastTs = performance.now();
-        rafId = requestAnimationFrame(tickPlay);
-      });
-    }
-
-    if (stopBtn) {
-      stopBtn.addEventListener('click', () => {
-        playing = false;
-        hasStarted = false;
-        playBtn.textContent = '▶';
-        cancelAnimationFrame(rafId);
-        cancelGaugeTransitions();
-        setPausedCss(true);
-        slider.value = Math.round(tMin);
-        
-        // Manually reset UI to initial state
-        const initialTime = tMin || 0;
-        setClock(initialTime);
-        updateCursor(initialTime);
-        renderTranscript(initialTime);
-        updateEvent(initialTime);
-        updateStats(null, initialTime);
-        resetGauges();
-      });
-    }
-
-    // keyboard shortcuts
-    window.addEventListener('keydown', (e) => {
-      const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space') { e.preventDefault(); if (playBtn) playBtn.click(); }
-      if (e.code === 'ArrowRight') { e.preventDefault(); step(+ (e.shiftKey ? 10 : 1)); }
-      if (e.code === 'ArrowLeft') { e.preventDefault(); step(- (e.shiftKey ? 10 : 1)); }
+      if (playhead >= tMax) {
+        playhead = tMin;
+        slider.value = tMin;
+      }
+      hasStarted = true;
+      renderSecond(Math.floor(playhead));
+      setPlaying(true);
     });
 
-    function step(delta) {
-      const v = clamp(+slider.value + delta, tMin, tMax);
-      slider.value = Math.round(v);
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+    stopBtn.addEventListener('click', () => {
+      setPlaying(false);
+      hasStarted = false;
+      slider.value = tMin;
+      onSlider();
+      resetGauges();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && playing) setPlaying(false);
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+          event.target.isContentEditable || event.target.closest?.('input, textarea, select, button, a')) return;
+      if (event.code === 'Space') {
+        event.preventDefault();
+        if (!event.repeat) playBtn.click();
+      } else if (event.code === 'ArrowRight' || event.code === 'ArrowLeft') {
+        event.preventDefault();
+        const direction = event.code === 'ArrowRight' ? 1 : -1;
+        slider.value = clamp(slider.valueAsNumber + direction * (event.shiftKey ? 10 : 1), tMin, tMax);
+        onSlider();
+      }
+    });
 
     // charts
     try {
@@ -588,58 +548,39 @@
       console.error('Chart initialization failed:', e);
     }
 
-    // Set initial slider position and update UI (but not gauges)
-    if (records.length) {
-      slider.value = Math.round(tMin);
-      // Trigger a synthetic slider update to ensure map cursor logic runs
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+    onSlider();
+    slider.disabled = speedSel.disabled = playBtn.disabled = stopBtn.disabled = tMax <= tMin;
+    document.getElementById('replay-status').textContent = tMax <= tMin ? 'Single recorded sample' : '';
   }
 
-  // Wait for libraries and DOM, then bring up gauges and the rest of UI
-  function libsReady() { 
-    const haveD3 = typeof d3 !== 'undefined';
-    const haveFI = typeof FlightIndicators !== 'undefined';
-    const haveDom = !!(document.getElementById('gauges') && document.getElementById('time'));
-    return haveD3 && haveFI && haveDom; 
-  }
-  
+  // Optional visualizations must not block the timeline or recorded readings.
   function initializeAll() {
-    if (window.__DASHBOARD_STARTED) { console.log('Dashboard already initialized'); return; }
-    window.__DASHBOARD_STARTED = true;
-    console.log('Initializing dashboard...');
-    try { 
-      createGauges(); 
-      console.log('Gauges created');
-    } catch(e) { 
-      console.error('Gauge creation failed:', e); 
+    if (typeof FlightIndicators !== 'undefined') createGauges();
+    if (!fi) {
+      const notice = document.createElement('p');
+      notice.textContent = 'Analog gauges are unavailable. Press Play to see recorded values.';
+      host.closest('.gauges').classList.add('readings-only');
+      host.replaceWith(notice, document.getElementById('live-stats'));
     }
-    
-    try { 
-      init(); 
-      console.log('Data initialization complete');
-    } catch(e) { 
-      console.error('Data initialization failed:', e); 
-    }
-    
-    try {
-      syncLayoutSizes(); 
-      setupLayoutObservers();
-      console.log('Layout observers set up');
-    } catch(e) {
-      console.error('Layout setup failed:', e);
-    }
+    init().catch(error => {
+      console.error('Data initialization failed', error);
+      const status = document.getElementById('replay-status');
+      status.setAttribute('role', 'alert');
+      status.textContent = 'Unable to load the replay. Check Data.csv and reload this page over HTTP.';
+    });
+    syncLayoutSizes();
+    setupLayoutObservers();
   }
-  
-  (function waitLibs(){
-    if (libsReady()) { 
-      initializeAll();
-    } else {
-      console.log('Waiting for libraries and DOM...');
-      setTimeout(waitLibs, 100);
-    }
-  })();
+
+  document.addEventListener('DOMContentLoaded', initializeAll, {once: true});
 })();
+
+function textCell(className, text) {
+  const cell = document.createElement('div');
+  cell.className = className;
+  cell.textContent = text;
+  return cell;
+}
 
 // Charting helpers (scopes variables inside closure)
 (function(){
@@ -829,6 +770,7 @@ function tickLabel(sec) {
 }
 
 function updateCursor(sec) {
+  updateMapPosition(sec);
   if (!_chart.x) return;
   const x = _chart.x(sec);
   const m = _chart.margin;
@@ -848,8 +790,6 @@ function updateCursor(sec) {
     _chart.dotRight.attr('cx', x).attr('cy', yR).attr('opacity', Number.isFinite(yR) ? 1 : 0);
   }
 
-  // sync map
-  updateMapPosition(sec);
 }
 
 function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
@@ -896,6 +836,7 @@ function setupMap() {
       _map.map.fitBounds(_map.path.getBounds(), { padding: [12,12] });
       // Build heading lookup once coordinates are loaded
       buildHeadingLookup();
+      updateMapPosition(document.getElementById('time').valueAsNumber);
     }
   }).catch((err)=>{ console.error('Failed to load KML:', err); });
 }
@@ -922,19 +863,19 @@ function parseKmlCoordinates(txt) {
 function updateMapPosition(sec) {
   if (!_map.map || !_map.coords.length) return;
   // Before takeoff, pin to first coord
-  if (sec < (tMoveStart || (window.__tMin || 0))) {
+  if (sec < _map.start) {
     const c0 = _map.coords[0];
     if (_map.marker) _map.marker.setLatLng([c0[1], c0[0]]);
     return;
   }
   // After impact/end, pin to last coord
-  if (sec >= (tMoveEnd || (window.__tMax || 1))) {
+  if (sec >= _map.end) {
     const cN = _map.coords[_map.coords.length - 1];
     if (_map.marker) _map.marker.setLatLng([cN[1], cN[0]]);
     return;
   }
   // Map only within movement window
-  const t0 = (tMoveStart || window.__tMin || 0), t1 = (tMoveEnd || window.__tMax || 1);
+  const t0 = _map.start, t1 = _map.end;
   const frac = (sec - t0) / Math.max(1, (t1 - t0));
   const idx = Math.max(0, Math.min(_map.coords.length - 1, Math.round(frac * (_map.coords.length - 1))));
   const c = _map.coords[idx];
@@ -1066,7 +1007,7 @@ function renderHighlights() {
   for (const h of (window.highlights || [])) {
     const d = document.createElement('div');
     d.className = 'highlight';
-    d.innerHTML = `<div class="t">${toTime(h.t)}</div><div class="tx">${h.text}</div>`;
+    d.append(textCell('t', toTime(h.t)), textCell('tx', h.text));
     d.addEventListener('click', () => {
       const sliderEl = document.getElementById('time');
       if (sliderEl) {
