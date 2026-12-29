@@ -223,6 +223,11 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+if st.sidebar.toggle("Instructor de vuelo / Replay instructor", key="instructor_mode"):
+    from instructor import render
+    render()
+    st.stop()
+
 st.markdown(
     "<h1 style='margin-bottom:6px'>"
     "VIII Congreso Internacional de la Escuela de Helicópteros "

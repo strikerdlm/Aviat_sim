@@ -12,3 +12,6 @@ pydeck>=0.8.0
 streamlit-echarts5>=0.8.2
 streamlit-stl>=0.0.3
 
+
+# Realtime SDP relay
+requests>=2.32,<3

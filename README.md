@@ -28,6 +28,30 @@ The information presented is a scientific analysis of the documents released by 
 
 ---
 
+### Bilingual replay instructor
+
+Run `streamlit run app.py` and enable **Instructor de vuelo / Replay instructor** in the sidebar. The original briefing remains the default. The instructor has no build step or dependency on the legacy dashboard's CDN scripts or gauge submodules.
+
+1. Pick English or Spanish. Choose two metrics, scrub the plot or use the timeline. The chart has full, 120-second and 30-second views. Each series has its own scale. Source rows start at 2 in Data.csv. Values hold the last recorded sample across gaps and the last row of a tied second. The transcript preserves simultaneous calls.
+2. Search the crew transcript for a phrase, crew label or timestamp and select a result to pause at that moment. Set **A**, advance, set **B**, then loop to repeat a segment. Click a bookmark to return to an observation.
+3. Start a knowledge check to compare two measured values. Review mistakes by timestamp. Download the session report before leaving the mode. Questions, answers and notes stay in the browser and reset when the component unloads.
+
+#### Optional OpenAI Realtime session
+
+On a trusted, access-controlled Streamlit host, set `AVIAT_ENABLE_REALTIME=1` and supply `OPENAI_API_KEY` in the server environment. Optionally override `AVIAT_REALTIME_MODEL` (default `gpt-realtime-2.1`). Use a supported Realtime project, HTTPS or localhost, and a WebRTC-capable browser. Keep the feature off on unauthenticated public deployments. Each connection can incur charges. The five-second per-session cooldown and 15-minute client timer do not enforce project spend limits.
+
+Choose microphone or text input. The latter uses receive-only audio and never requests microphone permission. The AI voice can be interrupted. Try “Pause and explain the last 15 seconds” or “Compara altitud radar y velocidad vertical”. The assistant can seek by local clock, pause, resume, focus charts, open a quiz, discuss results, and request up to 60 seconds of prior samples (48 rows per call). It cannot change the source data or write notes.
+
+Streamlit sends the SDP handshake to [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-webrtc). The server credential stays on the server. Microphone audio, questions, requested telemetry, transcript excerpts and quiz summaries may reach OpenAI. Disconnect to release the mic. Only the historical record is authoritative. Verify AI explanations against timestamps. For classroom use only.
+
+#### Verification
+
+- `python -m pytest -q tests/test_instructor.py` covers sample parsing and mocked SDP relay behavior.
+- `node tests/replay.test.mjs` (Node 22+) covers playback, scoring, tool dispatch and media cleanup.
+- For the optional Chromium smoke test, run the app on localhost port 8821 with AI disabled. Install Playwright with Chromium, then run `python tests/browser_replay.py`. Set `CHROMIUM` for a system browser.
+
+---
+
 ### Legacy HTML dashboard (dashboard.html)
 The repository also contains a static web dashboard (`dashboard.html`). The following sections describe and document that legacy interface.
 
